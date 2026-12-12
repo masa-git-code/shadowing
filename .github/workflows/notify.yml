@@ -5,7 +5,7 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   notify:
     runs-on: ubuntu-latest
@@ -15,6 +15,25 @@ jobs:
         with:
           node-version: 20
       - run: npm install --no-audit --no-fund
-      - run: node tools/notify.mjs
+      - id: send
+        run: node tools/notify.mjs
         env:
           SHADOWING_PASSWORD: ${{ secrets.SHADOWING_PASSWORD }}
+      # 登録が切れていたら登録ファイルを消す。アプリの設定画面が「まだ登録されていません」に戻る
+      - if: steps.send.outputs.gone != ''
+        env:
+          SHADOWING_PASSWORD: ${{ secrets.SHADOWING_PASSWORD }}
+          GONE: ${{ steps.send.outputs.gone }}
+        run: |
+          git config user.name "shadowing-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            node tools/notify.mjs --forget "$GONE"
+            git add -A data
+            if git diff --cached --quiet; then echo "変更なし"; exit 0; fi
+            git commit -q -m "Remove expired push subscription"
+            if git push origin HEAD:main; then exit 0; fi
+            sleep $((i * 5))
+          done
+          exit 1
